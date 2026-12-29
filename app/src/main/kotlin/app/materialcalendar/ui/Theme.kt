@@ -12,6 +12,7 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
@@ -27,6 +28,7 @@ import androidx.compose.ui.unit.sp
 import androidx.core.graphics.ColorUtils
 import app.materialcalendar.R
 import app.materialcalendar.data.Clock
+import app.materialcalendar.widget.refreshWidgets
 
 /** The moss palette from the design, for phones without colours from the wallpaper (before Android 12). */
 val MossLight = scheme(
@@ -55,8 +57,8 @@ private fun scheme(base: ColorScheme, palette: String): ColorScheme {
 @Immutable
 data class Tint(val mark: Color, val card: Color, val onCard: Color)
 
-/** Turns the colour that a calendar has on the server into tones that fit the rest of the screen. */
-fun tint(color: Int, primary: Color, dark: Boolean): Tint {
+/** Turns the colour that a calendar has on the server into tones that fit the rest of the screen. With [black] the dark cards are darker still. */
+fun tint(color: Int, primary: Color, dark: Boolean, black: Boolean = false): Tint {
     val hct = FloatArray(3)
     ColorUtils.colorToM3HCT(color or (0xFF shl 24), hct)
     val toward = FloatArray(3)
@@ -67,7 +69,7 @@ fun tint(color: Int, primary: Color, dark: Boolean): Tint {
     val chroma = if (hct[1] < 8) hct[1] else hct[1].coerceIn(32f, 48f)
     // Pale tones of green and yellow would glow at full chroma.
     fun tone(tone: Float) = Color(ColorUtils.M3HCTToColor(hue, if (tone == 90f) minOf(chroma, 34f) else chroma, tone))
-    return if (dark) Tint(tone(80f), tone(30f), tone(90f)) else Tint(tone(40f), tone(90f), tone(10f))
+    return if (dark) Tint(tone(80f), tone(if (black) 18f else 30f), tone(90f)) else Tint(tone(40f), tone(90f), tone(10f))
 }
 
 val LocalTints = staticCompositionLocalOf<(Int) -> Tint> { error("No theme") }
@@ -134,13 +136,17 @@ private val AppTypography = flex(400).let { regular ->
 @Composable
 fun CalendarTheme(dark: Boolean = isSystemInDarkTheme(), content: @Composable () -> Unit) {
     val context = LocalContext.current
-    val colors = when {
+    val black = rememberWantsBlack() && dark
+    val usual = when {
         Build.VERSION.SDK_INT >= 31 -> if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
         else -> if (dark) MossDark else MossLight
     }
-    val tints = remember(colors.primary, dark) {
+    val colors = if (black) usual.onBlack() else usual
+    // A widget does not hear of a new wallpaper.
+    LaunchedEffect(black) { refreshWidgets(context.applicationContext) }
+    val tints = remember(colors.primary, dark, black) {
         val known = mutableMapOf<Int, Tint>();
-        { color: Int -> known.getOrPut(color) { tint(color, colors.primary, dark) } }
+        { color: Int -> known.getOrPut(color) { tint(color, colors.primary, dark, black) } }
     }
     val clock = Clock(android.text.format.DateFormat.is24HourFormat(context))
     MaterialTheme(colorScheme = colors, typography = AppTypography) {

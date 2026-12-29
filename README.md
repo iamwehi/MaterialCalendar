@@ -20,6 +20,7 @@ DAVx⁵ account. Without that it ignores the request.
 ```
 
 Android 10 or later. Colours come from the wallpaper from Android 12 on; before that it uses the moss palette.
+With a pure black wallpaper the dark theme turns pure black as well, for OLED screens.
 
 ## Release
 

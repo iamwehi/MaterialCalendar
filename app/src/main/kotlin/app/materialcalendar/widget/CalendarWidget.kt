@@ -10,6 +10,9 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
+import androidx.compose.material3.dynamicDarkColorScheme
+import androidx.compose.material3.dynamicLightColorScheme
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.DpSize
@@ -71,7 +74,9 @@ import app.materialcalendar.data.shownTitle
 import app.materialcalendar.data.weekday
 import app.materialcalendar.ui.MossDark
 import app.materialcalendar.ui.MossLight
+import app.materialcalendar.ui.onBlack
 import app.materialcalendar.ui.tint
+import app.materialcalendar.ui.wantsBlack
 import java.time.LocalDate
 import java.time.LocalDateTime
 import kotlinx.coroutines.Dispatchers
@@ -84,6 +89,9 @@ private val Wide = DpSize(250.dp, 110.dp)
 private val Tall = DpSize(250.dp, 280.dp)
 
 private val LocalPrimary = staticCompositionLocalOf { MossLight.primary to MossDark.primary }
+
+/** Whether the dark widget is pure black, like the app. */
+private val LocalBlack = staticCompositionLocalOf { false }
 
 /** An event that is still to come. [day] is the day it is shown for. */
 private class Next(val slot: Slot, val day: LocalDate)
@@ -102,8 +110,15 @@ class CalendarWidget : GlanceAppWidget() {
             // While a widget is in use, an update does not come through provideGlance again.
             val change by changes.collectAsState()
             val contents by produceState(first, change) { value = read(context) }
-            GlanceTheme(if (dynamic) GlanceTheme.colors else ColorProviders(MossLight, MossDark)) {
-                CompositionLocalProvider(LocalPrimary provides primary) { Content(contents, LocalDateTime.now()) }
+            val black = remember(change) { wantsBlack(context) }
+            val colors = when {
+                black && dynamic -> ColorProviders(dynamicLightColorScheme(context), dynamicDarkColorScheme(context).onBlack())
+                black -> ColorProviders(MossLight, MossDark.onBlack())
+                dynamic -> GlanceTheme.colors
+                else -> ColorProviders(MossLight, MossDark)
+            }
+            GlanceTheme(colors) {
+                CompositionLocalProvider(LocalPrimary provides primary, LocalBlack provides black) { Content(contents, LocalDateTime.now()) }
             }
         }
     }
@@ -141,8 +156,14 @@ private fun Content(contents: Contents, now: LocalDateTime) {
     val allDay = slots.firstOrNull { it.flat && !it.entry.isTask }
     val tasks = slots.filter { it.entry.isTask && !it.entry.done }.take(2)
 
+    val background = when {
+        !LocalBlack.current -> GlanceTheme.colors.widgetBackground
+        // By day it stays what it is without black: that is the colour Glance takes.
+        Build.VERSION.SDK_INT >= 31 -> ColorProvider(Color(context.getColor(android.R.color.system_accent2_50)), Color.Black)
+        else -> ColorProvider(MossLight.surfaceContainer, Color.Black)
+    }
     Box(
-        GlanceModifier.fillMaxSize().appWidgetBackground().background(ImageProvider(R.drawable.widget_background), colorFilter = ColorFilter.tint(GlanceTheme.colors.widgetBackground))
+        GlanceModifier.fillMaxSize().appWidgetBackground().background(ImageProvider(R.drawable.widget_background), colorFilter = ColorFilter.tint(background))
             .padding(12.dp).clickable(actionStartActivity(android.content.Intent(context, MainActivity::class.java))),
     ) {
         if (contents.access != Access.Ready) return@Box Notice("Open the calendar to set it up")
@@ -188,7 +209,7 @@ private class Tones(val mark: ColorProvider, val card: ColorProvider, val onCard
 private fun tones(entry: Entry): Tones {
     val (day, night) = LocalPrimary.current
     val light = tint(entry.source.color, day, false)
-    val dark = tint(entry.source.color, night, true)
+    val dark = tint(entry.source.color, night, true, LocalBlack.current)
     return Tones(ColorProvider(light.mark, dark.mark), ColorProvider(light.card, dark.card), ColorProvider(light.onCard, dark.onCard))
 }
 
