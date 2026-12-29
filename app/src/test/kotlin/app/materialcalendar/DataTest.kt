@@ -11,6 +11,7 @@ import app.materialcalendar.data.durationMillis
 import app.materialcalendar.data.matchUntil
 import app.materialcalendar.data.on
 import app.materialcalendar.data.taskGroups
+import app.materialcalendar.ui.cardHeight
 import java.time.LocalDate
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -104,5 +105,22 @@ class DataTest {
         assertEquals(2 * 86_400_000L, durationMillis("P2D", true))
         assertEquals(7 * 86_400_000L, durationMillis("P1W", true))
         assertEquals(86_400_000, durationMillis(null, true))
+    }
+
+    @Test fun `an event is over from the minute it ends`() {
+        val slot = listOf(event("Call", TODAY, 600, 630)).on(TODAY, TODAY).single()
+        assertFalse(slot.over(629))
+        assertTrue(slot.over(630))
+    }
+
+    @Test fun `all-day events and open tasks are never over`() {
+        assertFalse(listOf(event("Trip", TODAY, 0, DAY_MINUTES, allDay = true)).on(TODAY, TODAY).single().over(DAY_MINUTES))
+        val timed = task("Pay", TODAY).copy(start = 540, end = 540, allDay = false)
+        assertFalse(listOf(timed).on(TODAY, TODAY).single().over(600))
+        assertTrue(listOf(timed.copy(doneOn = TODAY)).on(TODAY, TODAY).single().over(600))
+    }
+
+    @Test fun `longer events have taller cards, within limits`() {
+        assertEquals(listOf(48f, 48f, 60f, 84f, 180f, 180f), listOf(0, 30, 60, 120, 360, DAY_MINUTES).map(::cardHeight))
     }
 }

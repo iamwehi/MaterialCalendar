@@ -64,7 +64,10 @@ data class Slot(
     /** Shown without a time: all-day events, tasks without a time and late tasks. */
     val flat: Boolean,
     val late: Boolean = false,
-)
+) {
+    /** Whether it is behind us at [minute] of its day. An open task never is. */
+    fun over(minute: Int) = !flat && end <= minute && (!entry.isTask || entry.done)
+}
 
 fun LocalDate.utcMillis(): Long = atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
 fun utcDate(millis: Long): LocalDate = Instant.ofEpochMilli(millis).atZone(ZoneOffset.UTC).toLocalDate()

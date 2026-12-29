@@ -180,6 +180,9 @@ fun Check(done: Boolean, color: Color, tick: Color, size: Dp = 26.dp, modifier: 
 }
 
 /** An event or task in a list: the schedule, the chosen day of the month, or the tasks. */
+/** Height in dp of an event in a list. Longer events are taller, but a whole day still fits on the screen. */
+fun cardHeight(minutes: Int): Float = (36 + minutes * 0.4f).coerceIn(48f, 180f)
+
 @Composable
 fun EntryCard(
     slot: Slot,
@@ -197,9 +200,11 @@ fun EntryCard(
     val tint = LocalTints.current(entry.source.color)
     val minute = now?.let { it.hour * 60 + it.minute }
     val left = if (minute != null && !slot.flat && slot.start <= minute && slot.end > minute) slot.end - minute else null
-    Press(onOpen, modifier.fillMaxWidth().heightIn(min = 60.dp), corners, tint.card, tint.onCard, align = Alignment.CenterStart) {
-        Row(Modifier.padding(horizontal = 16.dp, vertical = 10.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
-            Column(Modifier.weight(1f), Arrangement.spacedBy(2.dp)) {
+    val height = if (slot.flat) 60f else cardHeight(slot.end - slot.start)
+    Press(onOpen, modifier.fillMaxWidth().heightIn(min = height.dp), corners, tint.card, tint.onCard, align = Alignment.CenterStart) {
+        val short = height < 60
+        Row(Modifier.padding(horizontal = 16.dp, vertical = if (short) 3.dp else 10.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+            Column(Modifier.weight(1f), Arrangement.spacedBy(if (short) 0.dp else 2.dp)) {
                 Text(entry.shownTitle, style = Type.cardTitle)
                 Text(meta, style = Type.meta)
             }
