@@ -11,6 +11,8 @@ import app.materialcalendar.data.durationMillis
 import app.materialcalendar.data.matchUntil
 import app.materialcalendar.data.on
 import app.materialcalendar.data.taskGroups
+import app.materialcalendar.data.utcMillis
+import app.materialcalendar.data.utcStamp
 import app.materialcalendar.ui.cardHeight
 import java.time.LocalDate
 import org.junit.Assert.assertEquals
@@ -122,5 +124,10 @@ class DataTest {
 
     @Test fun `longer events have taller cards, within limits`() {
         assertEquals(listOf(48f, 48f, 60f, 84f, 180f, 180f), listOf(0, 30, 60, 120, 360, DAY_MINUTES).map(::cardHeight))
+    }
+
+    @Test fun `an excluded occurrence is written in UTC`() {
+        assertEquals("20261229T000000Z", utcStamp(TODAY.utcMillis()))
+        assertEquals("20261229T183000Z", utcStamp(TODAY.utcMillis() + (18 * 60 + 30) * 60_000L))
     }
 }

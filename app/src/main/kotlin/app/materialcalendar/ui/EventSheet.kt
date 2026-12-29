@@ -45,6 +45,8 @@ import app.materialcalendar.data.describeRule
 import app.materialcalendar.data.shortText
 import app.materialcalendar.data.shownTitle
 
+private const val DELETE = "Delete"
+private const val EDIT = "Edit"
 private val WEB = Regex("""https?://[^\s<>"]+""")
 
 /** Makes web addresses, such as a video call, open on a tap. */
@@ -66,7 +68,8 @@ fun EventSheet(model: CalendarModel, entry: Entry) {
     val colors = MaterialTheme.colorScheme
     val clock = LocalClock.current
     val tint = LocalTints.current(entry.source.color)
-    var asking by remember(entry) { mutableStateOf(false) }
+    // Delete or Edit, while it asks which ones.
+    var asking by remember(entry) { mutableStateOf<String?>(null) }
     ModalBottomSheet(
         { model.open(null) }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp), containerColor = colors.surfaceContainerLow,
@@ -101,14 +104,16 @@ fun EventSheet(model: CalendarModel, entry: Entry) {
                 Text("This calendar can only be read.", color = colors.onSurfaceVariant, style = Type.bodySmall)
                 return@Column
             }
-            if (asking) {
+            val question = asking
+            if (question != null) {
+                fun answer(all: Boolean) = if (question == EDIT) model.edit(entry, all) else model.delete(entry, all)
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(
-                        "This ${if (entry.isTask) "task" else "event"} repeats. Delete which ones?",
+                        "This ${if (entry.isTask) "task" else "event"} repeats. $question which ones?",
                         Modifier.padding(bottom = 8.dp), style = Type.bodyStrong,
                     )
-                    SheetButton("Only this one", Corners(28.dp, 10.dp), Modifier.fillMaxWidth()) { model.delete(entry, false) }
-                    SheetButton("All of them", Corners(10.dp, 28.dp), Modifier.fillMaxWidth()) { model.delete(entry, true) }
+                    SheetButton("Only this one", Corners(28.dp, 10.dp), Modifier.fillMaxWidth()) { answer(false) }
+                    SheetButton("All of them", Corners(10.dp, 28.dp), Modifier.fillMaxWidth()) { answer(true) }
                 }
             } else {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -116,10 +121,13 @@ fun EventSheet(model: CalendarModel, entry: Entry) {
                         SheetButton(if (entry.done) "Mark as open" else "Mark as done", Corners(28.dp), Modifier.fillMaxWidth(), main = true) { model.toggle(entry) }
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        SheetButton("Delete", Corners.side(0, 2, outer = 28.dp, inner = 10.dp), Modifier.weight(1f)) {
-                            if (entry.repeats) asking = true else model.delete(entry, true)
+                        SheetButton(DELETE, Corners.side(0, 2, outer = 28.dp, inner = 10.dp), Modifier.weight(1f)) {
+                            if (entry.repeats) asking = DELETE else model.delete(entry, true)
                         }
-                        SheetButton("Edit", Corners.side(1, 2, outer = 28.dp, inner = 10.dp), Modifier.weight(1f), main = !entry.isTask) { model.edit(entry) }
+                        SheetButton(EDIT, Corners.side(1, 2, outer = 28.dp, inner = 10.dp), Modifier.weight(1f), main = !entry.isTask) {
+                            // A changed copy is already apart from its series.
+                            if (!entry.isTask && entry.rule != null) asking = EDIT else model.edit(entry, true)
+                        }
                     }
                 }
             }

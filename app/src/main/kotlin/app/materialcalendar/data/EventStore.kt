@@ -10,9 +10,13 @@ import android.provider.CalendarContract.Calendars
 import android.provider.CalendarContract.Events
 import android.provider.CalendarContract.Instances
 import android.provider.CalendarContract.Reminders
+import java.time.Duration
+import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.ZoneId
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
 
 /** Puts things back as they were. */
@@ -89,6 +93,16 @@ class EventStore(private val resolver: ContentResolver) {
         ).let { it.copy(original = it) }
     }
 
+    /** Only [entry] out of its series. It cannot repeat or move to another calendar by itself. */
+    fun draftOne(entry: Entry): Draft? {
+        val series = draft(entry.rowId) ?: return null
+        val start = if (entry.allDay) utcDate(entry.instanceTime).atTime(9, 0) else localDateTime(entry.instanceTime)
+        return series.copy(
+            instance = entry.instanceTime, start = start, end = start.plus(Duration.between(series.start, series.end)),
+            rule = null, repeat = Repeat.Never, canRepeat = false, canMove = false, original = null,
+        ).let { it.copy(original = it) }
+    }
+
     fun save(draft: Draft): Undo {
         val id = draft.id
         if (id == null) {
@@ -96,25 +110,67 @@ class EventStore(private val resolver: ContentResolver) {
             return { resolver.delete(uri, null, null) }
         }
         val before = row(id) ?: error("The event is gone")
+        if (draft.instance != null) return saveOne(id, draft.instance, draft, before)
         val after = values(draft, before)
         if (draft.sourceId != before.getAsLong(Events.CALENDAR_ID)) return move(id, before, after, draft.sourceId!!)
         // Only what changed, so that an edit of the title does not touch the times of a series.
         val changed = after.keySet().filter { after[it]?.toString() != before[it]?.toString() }
         if (changed.isEmpty()) return {}
-        val timing = setOf(Events.DTSTART, Events.DTEND, Events.DURATION, Events.ALL_DAY, Events.EVENT_TIMEZONE, Events.RRULE)
         // The provider works out the times from all of these together.
-        val keys = if (changed.any { it in timing }) changed + timing else changed
+        val keys = if (changed.any { it in TIMING }) changed + TIMING else changed
         val uri = ContentUris.withAppendedId(Events.CONTENT_URI, id)
         check(resolver.update(uri, after.only(keys), null, null) == 1) { "The event was not changed" }
         return { resolver.update(uri, before.only(keys), null, null) }
     }
 
-    /** DAVx⁵ cannot follow a row to another calendar, so the event is written there anew. */
-    private fun move(id: Long, before: ContentValues, after: ContentValues, calendar: Long): Undo {
+    /** Splits one occurrence off its series. What did not change, the provider copies from the series, with the reminders. */
+    private fun saveOne(id: Long, instance: Long, draft: Draft, series: ContentValues): Undo {
+        val before = values(draft.original!!, series)
+        val after = values(draft, series)
+        val changed = after.keySet().filter { after[it]?.toString() != before[it]?.toString() }
+        if (changed.isEmpty()) return {}
+        if (!uploaded(id)) {
+            val apart = copier(id, series)(ContentValues(after).apply { putNull(Events.RDATE); putNull(Events.EXDATE) }, series.getAsLong(Events.CALENDAR_ID))
+            val include = try { exclude(id, instance, series) } catch (e: RuntimeException) { resolver.delete(apart, null, null); throw e }
+            return { include(); resolver.delete(apart, null, null) }
+        }
+        val texts = setOf(Events.TITLE, Events.EVENT_LOCATION, Events.DESCRIPTION)
+        val exception = after.only(changed.filter { it in texts })
+        if (changed.any { it !in texts }) {
+            exception.putAll(after.only(listOf(Events.DTSTART, Events.ALL_DAY, Events.EVENT_TIMEZONE)))
+            // The provider takes no end here, only a length, and works out the end itself.
+            exception.put(Events.DURATION, duration(after.getAsLong(Events.DTEND) - after.getAsLong(Events.DTSTART), draft.allDay))
+        }
+        exception.put(Events.ORIGINAL_INSTANCE_TIME, instance)
+        val uri = resolver.insert(ContentUris.withAppendedId(Events.CONTENT_EXCEPTION_URI, id), exception) ?: error("The event was not changed")
+        // Without its changed copy the occurrence is back as it was.
+        return { delete(ContentUris.parseId(uri)) }
+    }
+
+    /**
+     * Whether DAVx⁵ gave the event its name on the server yet. Until then Android does not connect a changed
+     * occurrence with its series: it hides the others, or shows the old one as well.
+     */
+    private fun uploaded(id: Long) = resolver.query(ContentUris.withAppendedId(Events.CONTENT_URI, id), arrayOf(Events._SYNC_ID), null, null, null)
+        .map { it.text(0) }.any { it.isNotBlank() }
+
+    /** Takes one occurrence out of a series that is not on the server yet. */
+    private fun exclude(id: Long, instance: Long, series: ContentValues): Undo {
+        val uri = ContentUris.withAppendedId(Events.CONTENT_URI, id)
+        // The times go along, because only they make the provider work out the occurrences again.
+        val keys = TIMING + Events.EXDATE
+        val without = series.only(keys)
+        without.put(Events.EXDATE, listOfNotNull(series.getAsString(Events.EXDATE)?.ifBlank { null }, utcStamp(instance)).joinToString("\n"))
+        check(resolver.update(uri, without, null, null) == 1) { "The event was not changed" }
+        return { resolver.update(uri, series.only(keys), null, null) }
+    }
+
+    /** Writes events that start out as a copy of [id], with its reminders. */
+    private fun copier(id: Long, before: ContentValues): (values: ContentValues, into: Long) -> Uri {
         val reminders = resolver.query(
             Reminders.CONTENT_URI, arrayOf(Reminders.MINUTES, Reminders.METHOD), "${Reminders.EVENT_ID} = ?", arrayOf("$id"), null,
         ).map { it.getInt(0) to it.getInt(1) }
-        fun write(values: ContentValues, into: Long): Uri {
+        return { values, into ->
             val copy = ContentValues(before).apply { putAll(values); remove(Events.ORIGINAL_ID); put(Events.CALENDAR_ID, into) }
             copy.keySet().filter { copy[it] == null }.forEach(copy::remove)
             val uri = insert(copy)
@@ -123,8 +179,13 @@ class EventStore(private val resolver: ContentResolver) {
                     put(Reminders.EVENT_ID, ContentUris.parseId(uri)); put(Reminders.MINUTES, minutes); put(Reminders.METHOD, method)
                 })
             }
-            return uri
+            uri
         }
+    }
+
+    /** DAVx⁵ cannot follow a row to another calendar, so the event is written there anew. */
+    private fun move(id: Long, before: ContentValues, after: ContentValues, calendar: Long): Undo {
+        val write = copier(id, before)
         val moved = write(after, calendar)
         resolver.delete(ContentUris.withAppendedId(Events.CONTENT_URI, id), null, null)
         return {
@@ -137,6 +198,7 @@ class EventStore(private val resolver: ContentResolver) {
         val series = entry.seriesId
         when {
             all -> delete(series ?: entry.rowId)
+            entry.rule != null && !uploaded(entry.rowId) -> exclude(entry.rowId, entry.instanceTime, row(entry.rowId) ?: error("The event is gone"))
             entry.rule != null -> {
                 val cancelled = ContentValues().apply {
                     put(Events.ORIGINAL_INSTANCE_TIME, entry.instanceTime)
@@ -181,7 +243,7 @@ class EventStore(private val resolver: ContentResolver) {
         // The provider wants a length for a series, and an end for anything else.
         if (rule != null) {
             put(Events.RRULE, rule)
-            put(Events.DURATION, if (draft.allDay) "P${(finish - begin) / 86_400_000}D" else "PT${(finish - begin) / 1000}S")
+            put(Events.DURATION, duration(finish - begin, draft.allDay))
             putNull(Events.DTEND)
         } else {
             putNull(Events.RRULE)
@@ -208,6 +270,7 @@ class EventStore(private val resolver: ContentResolver) {
         resolver.query(uri, arrayOf(column), "$column = ?", arrayOf("$id"), null)?.use { it.count } ?: 0
 
     private companion object {
+        val TIMING = setOf(Events.DTSTART, Events.DTEND, Events.DURATION, Events.ALL_DAY, Events.EVENT_TIMEZONE, Events.RRULE)
         val ROW = arrayOf(
             Events.CALENDAR_ID, Events.TITLE, Events.EVENT_LOCATION, Events.DESCRIPTION, Events.DTSTART, Events.DTEND, Events.DURATION,
             Events.ALL_DAY, Events.EVENT_TIMEZONE, Events.RRULE, Events.RDATE, Events.EXDATE, Events.ORIGINAL_ID, Events.AVAILABILITY,
@@ -224,6 +287,11 @@ private fun ContentValues.only(keys: Collection<String>) = ContentValues().also 
         else -> out.put(key, value.toString())
     }
 }
+
+/** A moment the way EXDATE has it. For an all-day event that is midnight in UTC. */
+fun utcStamp(millis: Long): String = DateTimeFormatter.ofPattern("yyyyMMdd'T'HHmmss'Z'").withZone(ZoneOffset.UTC).format(Instant.ofEpochMilli(millis))
+
+private fun duration(millis: Long, allDay: Boolean) = if (allDay) "P${millis / 86_400_000}D" else "PT${millis / 1000}S"
 
 private val DURATION = Regex("""([+-])?P(?:(\d+)W)?(?:(\d+)D)?(?:T?(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?""")
 

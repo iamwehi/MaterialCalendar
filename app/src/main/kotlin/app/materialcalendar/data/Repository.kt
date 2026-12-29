@@ -81,7 +81,12 @@ class Repository(private val context: Context) {
 
     private fun tasksOrFail() = taskStore() ?: error("There is no tasks app")
 
-    fun draft(entry: Entry): Draft? = if (entry.isTask) tasksOrFail().draft(entry.seriesId ?: entry.rowId) else events.draft(entry.rowId)
+    /** With [all] the whole series of a repeating event. A repeating task is always changed as a whole. */
+    fun draft(entry: Entry, all: Boolean): Draft? = when {
+        entry.isTask -> tasksOrFail().draft(entry.seriesId ?: entry.rowId)
+        all || entry.rule == null -> events.draft(entry.rowId)
+        else -> events.draftOne(entry)
+    }
     fun save(draft: Draft): Undo = draft.settled().let { if (it.task) tasksOrFail().save(it) else events.save(it) }
     fun delete(entry: Entry, all: Boolean) = if (entry.isTask) tasksOrFail().delete(entry, all) else events.delete(entry, all)
     fun setDone(entry: Entry, done: Boolean) = tasksOrFail().setDone(entry, done)

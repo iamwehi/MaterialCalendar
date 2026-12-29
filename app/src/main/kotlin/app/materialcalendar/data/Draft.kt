@@ -9,6 +9,8 @@ import java.time.LocalTime
 data class Draft(
     /** The event or task being changed. Null for a new one. */
     val id: Long? = null,
+    /** Set when only one occurrence of the series [id] is changed: the provider's name for it. */
+    val instance: Long? = null,
     val task: Boolean = false,
     val title: String = "",
     val sourceId: Long? = null,

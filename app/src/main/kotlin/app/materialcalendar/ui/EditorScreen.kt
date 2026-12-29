@@ -78,7 +78,7 @@ fun EditorScreen(draft: Draft, model: CalendarModel) {
         Column(Modifier.statusBarsPadding().imePadding()) {
             Row(Modifier.padding(start = 8.dp, top = 4.dp, end = 16.dp, bottom = 8.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
                 IconPress(Icons.Close, "Close without saving", { model.draft = null })
-                Text((if (draft.isNew) "New " else "Edit ") + if (draft.task) "task" else "event", Modifier.weight(1f).semantics { heading() }, style = Type.button)
+                Text(if (draft.instance != null) "Edit only this one" else (if (draft.isNew) "New " else "Edit ") + if (draft.task) "task" else "event", Modifier.weight(1f).semantics { heading() }, style = Type.button)
                 Press(model::save, Modifier.height(48.dp), Corners(24.dp), colors.primary, colors.onPrimary) {
                     Text("Save", Modifier.padding(horizontal = 26.dp), style = Type.button)
                 }

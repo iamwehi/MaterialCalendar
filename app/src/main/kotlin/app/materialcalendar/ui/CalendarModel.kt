@@ -234,9 +234,9 @@ class CalendarModel(app: Application) : AndroidViewModel(app) {
         draft = Draft(task = task, start = start, sourceId = usualSource(task))
     }
 
-    fun edit(entry: Entry) = attempt("This could not be opened") {
+    fun edit(entry: Entry, all: Boolean) = attempt("This could not be opened") {
         commitNow()
-        val loaded = repository.draft(entry) ?: error("It is gone")
+        val loaded = repository.draft(entry, all) ?: error("It is gone")
         withContext(Dispatchers.Main) { draft = loaded }
     }
 
