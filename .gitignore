@@ -1,0 +1,10 @@
+.gradle/
+.kotlin/
+build/
+local.properties
+.idea/
+*.iml
+.DS_Store
+
+# The design, 36 MB. Kept out of the history.
+/Material You calendar.html

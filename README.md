@@ -1,0 +1,40 @@
+# Material Calendar
+
+An Android calendar in Material You. It has no account and no network access of its own:
+[DAVx⁵](https://www.davx5.com) syncs with your CalDAV server, and this app shows and changes what DAVx⁵ keeps on the phone.
+
+## What you need on the phone
+
+1. DAVx⁵, with an account and the calendars you want ticked.
+2. For tasks, [Tasks.org](https://tasks.org) or OpenTasks. Android has no place of its own for tasks, so DAVx⁵ keeps them there.
+   jtx Board does not work: it lets only sync apps in.
+
+The app asks for each permission when it needs it. The first time you pull down to sync, Android asks you to pick your
+DAVx⁵ account. Without that it ignores the request.
+
+## Build
+
+```sh
+./gradlew :app:assembleDebug        # app/build/outputs/apk/debug/app-debug.apk
+./gradlew :app:testDebugUnitTest
+```
+
+Android 10 or later. Colours come from the wallpaper from Android 12 on; before that it uses the moss palette.
+
+## How it fits together
+
+| Where | What |
+| --- | --- |
+| `data/EventStore.kt` | Events, through Android's `CalendarContract`. Only calendars of DAVx⁵ accounts |
+| `data/TaskStore.kt` | Tasks, through the OpenTasks provider that OpenTasks and Tasks.org both have |
+| `data/Repository.kt` | Both together: loading, changes from outside, asking DAVx⁵ to sync |
+| `data/Repeat.kt` | Repeat rules. Rules that the editor does not offer are kept as they are |
+| `ui/CalendarModel.kt` | State of the screen, saving, and Undo |
+| `ui/DayLayout.kt` | Where overlapping events go in the day columns |
+| `widget/` | The home screen widget, in three sizes |
+
+Deleting something or ticking off a task is written when Undo disappears, or when you leave the app.
+
+## Licences
+
+Roboto Flex is under the SIL Open Font License, see `licenses/RobotoFlex-OFL.txt`.
