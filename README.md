@@ -21,6 +21,20 @@ DAVx⁵ account. Without that it ignores the request.
 
 Android 10 or later. Colours come from the wallpaper from Android 12 on; before that it uses the moss palette.
 
+## Release
+
+Raise `versionCode` and `versionName` in `app/build.gradle.kts`, push that to `main`, then push a tag with the same version:
+
+```sh
+git tag -a v0.1.0 -m v0.1.0 && git push origin v0.1.0
+```
+
+GitHub Actions runs the checks, signs the APK and attaches it to a GitHub release.
+
+`scripts/android-signing-keys.sh` made the signing keys, once. The certificates are in `signing/`; the private keys are
+only in the repository secrets `ANDROID_SIGNING_K0`, `ANDROID_SIGNING_C1` and `ANDROID_SIGNING_PQC1`, and in an offline
+backup. Without them no update can be installed over the app.
+
 ## How it fits together
 
 | Where | What |

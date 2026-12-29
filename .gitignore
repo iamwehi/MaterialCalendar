@@ -8,3 +8,7 @@ local.properties
 
 # The design, 36 MB. Kept out of the history.
 /Material You calendar.html
+
+# Private signing keys
+*.pk8
+*.keystore

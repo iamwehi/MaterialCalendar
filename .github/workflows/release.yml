@@ -1,0 +1,81 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    uses: ./.github/workflows/ci.yml
+
+  apk:
+    name: Signed APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check that the tag is on main and matches versionName
+        run: |
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main \
+            || { echo "::error::$GITHUB_REF_NAME is not on main"; exit 1; }
+          version=$(sed -n 's/^ *versionName = "\(.*\)"/\1/p' app/build.gradle.kts)
+          [ "$GITHUB_REF_NAME" = "v$version" ] \
+            || { echo "::error::Tag is $GITHUB_REF_NAME but versionName is $version"; exit 1; }
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+        with:
+          cache-disabled: true
+      # Gradle leaves the APK unsigned; it is signed below, outside the build.
+      - run: ./gradlew :app:assembleRelease
+      # Hybrid post-quantum signature: K0 for Android 10-16, C1 and PQC1 together for Android 17+.
+      # The script also checks the result against the certificates in signing/.
+      - name: Sign
+        env:
+          ANDROID_SIGNING_K0: ${{ secrets.ANDROID_SIGNING_K0 }}
+          ANDROID_SIGNING_C1: ${{ secrets.ANDROID_SIGNING_C1 }}
+          ANDROID_SIGNING_PQC1: ${{ secrets.ANDROID_SIGNING_PQC1 }}
+        run: |
+          [ -x "$ANDROID_HOME/build-tools/37.0.0/apksigner" ] \
+            || "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;37.0.0"
+          keys="$RUNNER_TEMP/signing"
+          trap 'rm -rf "$keys"' EXIT
+          (
+            umask 077
+            mkdir "$keys"
+            printf %s "$ANDROID_SIGNING_K0" | base64 -d > "$keys/k0.pk8"
+            printf %s "$ANDROID_SIGNING_C1" | base64 -d > "$keys/c1.pk8"
+            printf %s "$ANDROID_SIGNING_PQC1" | base64 -d > "$keys/pqc1.pk8"
+          )
+          mkdir dist
+          apk="MaterialCalendar-$GITHUB_REF_NAME.apk"
+          scripts/sign-apk.sh app/build/outputs/apk/release/app-release-unsigned.apk "dist/$apk" "$keys"
+          cd dist && sha256sum "$apk" > "$apk.sha256"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: apk
+          path: dist
+          if-no-files-found: error
+
+  publish:
+    name: GitHub release
+    needs: [checks, apk]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - run: gh run download "$GITHUB_RUN_ID" --name apk --dir dist
+      - run: gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --generate-notes --title "$GITHUB_REF_NAME"
