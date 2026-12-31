@@ -1,5 +1,7 @@
 package app.materialcalendar.ui
 
+import android.content.Intent
+import android.provider.Settings
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -56,19 +58,24 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import app.materialcalendar.data.Draft
 import app.materialcalendar.data.Repeat
 import app.materialcalendar.data.describeRule
+import app.materialcalendar.data.reminder
+import app.materialcalendar.data.reminderChoices
 import app.materialcalendar.data.shortText
 import app.materialcalendar.data.utcDate
 import app.materialcalendar.data.utcMillis
+import app.materialcalendar.reminder.ReminderReceiver
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun EditorScreen(draft: Draft, model: CalendarModel) {
+fun EditorScreen(draft: Draft, model: CalendarModel, onAskNotifications: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     fun set(next: Draft) { if (model.draft != null) model.draft = next }
     val title = remember { FocusRequester() }
@@ -103,6 +110,7 @@ fun EditorScreen(draft: Draft, model: CalendarModel) {
                 Sources(draft, model, ::set)
                 if (draft.task) TaskTimes(draft, ::set) else EventTimes(draft, ::set)
                 if (draft.canRepeat && (!draft.task || draft.hasDay)) Repeats(draft, ::set)
+                if (!draft.task) Reminders(draft, ::set, onAskNotifications)
                 Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     if (!draft.task) Box(Modifier.fillMaxWidth().background(colors.surfaceContainer, RoundedCornerShape(24.dp, 24.dp, 6.dp, 6.dp)).padding(horizontal = 20.dp, vertical = 10.dp)) {
                         Labelled("Place") { Field(draft.place, { set(draft.copy(place = it)) }, "Place", "Add a place or a link", Type.body) }
@@ -139,11 +147,11 @@ private fun Field(value: String, onChange: (String) -> Unit, name: String, hint:
 }
 
 @Composable
-private fun Chip(text: String, on: Boolean, onClick: () -> Unit, tint: Tint? = null) {
+private fun Chip(text: String, on: Boolean, onClick: () -> Unit, tint: Tint? = null, role: Role = Role.RadioButton) {
     val colors = MaterialTheme.colorScheme
     val fill = if (!on) colors.surfaceContainer else tint?.card ?: colors.secondaryContainer
     val content = if (!on) colors.onSurface else tint?.onCard ?: colors.onSecondaryContainer
-    Press(onClick, Modifier.height(44.dp), Corners(if (on) 14.dp else 22.dp), fill, content, selected = on) {
+    Press(onClick, Modifier.height(44.dp), Corners(if (on) 14.dp else 22.dp), fill, content, selected = on, role = role) {
         Row(Modifier.padding(horizontal = 16.dp), Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
             if (tint != null) Box(Modifier.size(10.dp).background(tint.mark, CircleShape))
             Text(text, style = Type.chip, maxLines = 1)
@@ -188,7 +196,7 @@ private fun SwitchRow(name: String, on: Boolean, corners: Corners, onChange: (Bo
 private fun EventTimes(draft: Draft, set: (Draft) -> Unit) {
     val colors = MaterialTheme.colorScheme
     Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-        SwitchRow("All day", draft.allDay, Corners(24.dp, 6.dp), { set(draft.copy(allDay = it)) })
+        SwitchRow("All day", draft.allDay, Corners(24.dp, 6.dp), { set(draft.withAllDay(it)) })
         @Composable
         fun end(name: String, at: LocalDateTime, corners: Corners, onDay: (LocalDate) -> Unit, onTime: (LocalTime) -> Unit) = Row(
             Modifier.fillMaxWidth().background(colors.surfaceContainer, RoundedCornerShape(corners.topStart, corners.topEnd, corners.bottomEnd, corners.bottomStart))
@@ -237,6 +245,38 @@ private fun Repeats(draft: Draft, set: (Draft) -> Unit) {
         }
         if (draft.original?.rule != null) {
             Text("Changes apply every time this repeats.", Modifier.padding(horizontal = 4.dp), colors.onSurfaceVariant, style = Type.meta)
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun Reminders(draft: Draft, set: (Draft) -> Unit, onAskNotifications: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val clock = LocalClock.current
+    val context = LocalContext.current
+    var allowed by remember { mutableStateOf(true) }
+    // Looked at again on the way back from the question or from the settings.
+    LifecycleResumeEffect(Unit) {
+        allowed = ReminderReceiver.notificationsAllowed(context)
+        onPauseOrDispose {}
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text("Remind me", Modifier.padding(horizontal = 4.dp).semantics { heading() }, style = Type.chip)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            for (minutes in reminderChoices(draft)) {
+                val on = minutes in draft.reminders
+                Chip(clock.reminder(minutes, draft.allDay), on, {
+                    set(draft.copy(reminders = if (on) draft.reminders - minutes else draft.reminders + minutes))
+                    if (!on && !allowed) onAskNotifications()
+                }, role = Role.Checkbox)
+            }
+        }
+        if (!allowed && draft.reminders.isNotEmpty()) {
+            Press(
+                { context.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)) },
+                Modifier.fillMaxWidth().heightIn(min = 48.dp), Corners(14.dp), contentColor = colors.error, align = Alignment.CenterStart,
+            ) { Text("Notifications are off, so this phone stays quiet. Tap to turn them on.", Modifier.padding(horizontal = 4.dp), style = Type.meta) }
         }
     }
 }

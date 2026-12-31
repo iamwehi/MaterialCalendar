@@ -29,6 +29,8 @@ data class Draft(
     val canMove: Boolean = true,
     val place: String = "",
     val notes: String = "",
+    /** Events only: minutes before the start. For an all-day event the start is midnight, so a negative one is later that day. */
+    val reminders: Set<Int> = emptySet(),
     val original: Draft? = null,
 ) {
     val isNew get() = id == null
@@ -38,6 +40,16 @@ data class Draft(
 
     fun withStartDay(day: LocalDate): Draft = moveStart(start.toLocalTime().atDate(day))
     fun withStartTime(time: LocalTime): Draft = moveStart(start.toLocalDate().atTime(time))
+
+    /** A reminder means something else without a time, so another takes its place. */
+    fun withAllDay(on: Boolean): Draft = if (on == allDay) this else copy(
+        allDay = on,
+        reminders = when {
+            original != null && original.allDay == on -> original.reminders
+            reminders.isEmpty() -> reminders
+            else -> setOf(if (on) SAME_MORNING else 10)
+        },
+    )
 
     /** The event keeps its length when its start moves. */
     private fun moveStart(to: LocalDateTime) = copy(start = to, end = end.plus(java.time.Duration.between(start, to)))

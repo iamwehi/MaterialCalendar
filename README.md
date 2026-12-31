@@ -46,9 +46,13 @@ backup. Without them no update can be installed over the app.
 | `data/Repeat.kt` | Repeat rules. Rules that the editor does not offer are kept as they are |
 | `ui/CalendarModel.kt` | State of the screen, saving, and Undo |
 | `ui/DayLayout.kt` | Where overlapping events go in the day columns |
+| `reminder/` | Notifications for events, when Android's calendar provider says that one is due |
 | `widget/` | The home screen widget, in three sizes |
 
 Deleting something or ticking off a task is written when Undo disappears, or when you leave the app.
+
+Reminders are for events only: your tasks app reminds you of tasks. If another calendar app on the phone also shows
+your DAVx⁵ calendars, both remind you, so turn off the notifications of one of them.
 
 ## Licences
 

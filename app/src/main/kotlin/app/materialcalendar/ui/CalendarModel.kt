@@ -37,10 +37,12 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 enum class View { Schedule, Days, Month, Tasks }
 
@@ -202,9 +204,28 @@ class CalendarModel(app: Application) : AndroidViewModel(app) {
 
     fun open(entry: Entry?) { open = entry }
 
-    fun openFromWidget(task: Boolean, id: Long, day: LocalDate?) {
+    suspend fun reminders(entry: Entry): List<Int> = withContext(Dispatchers.IO) {
+        try {
+            repository.reminders(entry)
+        } catch (e: RuntimeException) {
+            Log.w("CalendarModel", "Reminders could not be read", e)
+            emptyList()
+        }
+    }
+
+    /** True once: events that come in with a reminder need notifications without anyone setting one here. */
+    fun firstAskForNotifications(): Boolean = !prefs.getBoolean("notifications", false).also { prefs.edit { putBoolean("notifications", true) } }
+
+    fun openFromOutside(task: Boolean, id: Long, day: LocalDate?) {
         if (day != null) jump(day)
-        whenLoaded { loaded -> open = loaded.entries.firstOrNull { it.isTask == task && it.id == id && (task || it.day == day) } }
+        viewModelScope.launch {
+            // What is loaded can be from before the last sync, or from around another day. Then it comes with the next load.
+            withTimeoutOrNull(10_000) {
+                open = snapshotFlow { contents }.mapNotNull { loaded ->
+                    loaded?.entries?.firstOrNull { it.isTask == task && it.id == id && (task || it.day == day) }
+                }.first()
+            }
+        }
     }
 
     fun createWhenLoaded() = whenLoaded { if (it.access == Access.Ready) create(today) }
