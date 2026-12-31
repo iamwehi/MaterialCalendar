@@ -57,7 +57,7 @@ import app.materialcalendar.data.taskGroups
 val FloatingSpace = 128.dp
 
 @Composable
-fun CalendarApp(model: CalendarModel, onAskPermission: (List<String>) -> Unit) {
+fun CalendarApp(model: CalendarModel, onAskPermission: (List<String>) -> Unit, onAskNotifications: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     val contents = model.contents
     val picker = rememberLauncherForActivityResult(StartActivityForResult()) { model.accountPicked(it.resultCode == Activity.RESULT_OK) }
@@ -69,6 +69,8 @@ fun CalendarApp(model: CalendarModel, onAskPermission: (List<String>) -> Unit) {
             ),
         )
     }
+    val events = contents?.calendars.orEmpty().isNotEmpty()
+    LaunchedEffect(events) { if (events && model.firstAskForNotifications()) onAskNotifications() }
     Surface(Modifier.fillMaxSize(), color = colors.surface) {
         when {
             contents == null -> Unit
@@ -94,7 +96,7 @@ fun CalendarApp(model: CalendarModel, onAskPermission: (List<String>) -> Unit) {
                 }
                 // The sheet is a window of its own, so it would lie over the editor.
                 model.open?.takeIf { model.draft == null }?.let { EventSheet(model, it) }
-                Editor(model)
+                Editor(model, onAskNotifications)
             }
         }
     }
@@ -196,12 +198,12 @@ private fun SnackLine(model: CalendarModel) {
 
 /** The editor covers everything and slides up. */
 @Composable
-private fun Editor(model: CalendarModel) {
+private fun Editor(model: CalendarModel, onAskNotifications: () -> Unit) {
     var last by remember { mutableStateOf<Draft?>(null) }
     val draft = model.draft
     draft?.let { last = it }
     AnimatedVisibility(draft != null, enter = slideInVertically { it / 4 } + fadeIn(), exit = slideOutVertically { it / 4 } + fadeOut()) {
-        last?.let { EditorScreen(it, model) }
+        last?.let { EditorScreen(it, model, onAskNotifications) }
     }
     BackHandler(draft != null) { model.draft = null }
 }

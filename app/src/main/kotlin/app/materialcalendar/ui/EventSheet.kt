@@ -25,6 +25,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -42,6 +43,7 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import app.materialcalendar.data.Entry
 import app.materialcalendar.data.describeRule
+import app.materialcalendar.data.reminder
 import app.materialcalendar.data.shortText
 import app.materialcalendar.data.shownTitle
 
@@ -68,6 +70,7 @@ fun EventSheet(model: CalendarModel, entry: Entry) {
     val colors = MaterialTheme.colorScheme
     val clock = LocalClock.current
     val tint = LocalTints.current(entry.source.color)
+    val reminders by produceState(emptyList<Int>(), entry) { value = model.reminders(entry) }
     // Delete or Edit, while it asks which ones.
     var asking by remember(entry) { mutableStateOf<String?>(null) }
     ModalBottomSheet(
@@ -95,6 +98,9 @@ fun EventSheet(model: CalendarModel, entry: Entry) {
                     }
                     if (entry.repeats) Detail(Icons.Repeat) {
                         Text(entry.rule?.let { describeRule(it, day) } ?: "Changed from the others in its series", style = Type.body)
+                    }
+                    if (reminders.isNotEmpty()) Detail(Icons.Bell) {
+                        for (minutes in reminders) Text(clock.reminder(minutes, entry.allDay), style = Type.body)
                     }
                     if (entry.place.isNotBlank()) Detail(Icons.Place) { SelectionContainer { Text(linked(entry.place), style = Type.body) } }
                     if (entry.notes.isNotBlank()) Detail(Icons.Notes) { SelectionContainer { Text(linked(entry.notes.trim()), style = Type.body) } }

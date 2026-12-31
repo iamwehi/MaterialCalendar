@@ -91,6 +91,12 @@ class Repository(private val context: Context) {
     fun delete(entry: Entry, all: Boolean) = if (entry.isTask) tasksOrFail().delete(entry, all) else events.delete(entry, all)
     fun setDone(entry: Entry, done: Boolean) = tasksOrFail().setDone(entry, done)
 
+    /** A tasks app reminds of its own tasks. */
+    fun reminders(entry: Entry): List<Int> = if (entry.isTask) emptyList() else events.reminders(entry.rowId).sorted()
+
+    fun remindedAt(time: Long): List<Entry> = if (granted(CALENDAR_PERMISSIONS)) events.remindedAt(time) else emptyList()
+    fun reminded(time: Long) = events.reminded(time)
+
     /** Emits when DAVx⁵ or another app changes something. */
     fun changes(): Flow<Unit> = callbackFlow {
         val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {

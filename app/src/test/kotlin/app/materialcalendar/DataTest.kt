@@ -10,9 +10,12 @@ import app.materialcalendar.data.describeRule
 import app.materialcalendar.data.durationMillis
 import app.materialcalendar.data.matchUntil
 import app.materialcalendar.data.on
+import app.materialcalendar.data.reminder
+import app.materialcalendar.data.reminderChoices
 import app.materialcalendar.data.taskGroups
 import app.materialcalendar.data.utcMillis
 import app.materialcalendar.data.utcStamp
+import app.materialcalendar.reminder.reminded
 import app.materialcalendar.ui.cardHeight
 import java.time.LocalDate
 import org.junit.Assert.assertEquals
@@ -124,6 +127,38 @@ class DataTest {
 
     @Test fun `longer events have taller cards, within limits`() {
         assertEquals(listOf(48f, 48f, 60f, 84f, 180f, 180f), listOf(0, 30, 60, 120, 360, DAY_MINUTES).map(::cardHeight))
+    }
+
+    @Test fun `reminders are described`() {
+        val clock = Clock(true)
+        assertEquals(
+            listOf("At the start", "10 min before", "1 hour 30 min before", "2 days before", "5 min after the start"),
+            listOf(0, 10, 90, 2 * DAY_MINUTES, -5).map { clock.reminder(it, false) },
+        )
+        assertEquals(
+            listOf("On the day, 09:00", "On the day, 00:00", "The day before, 18:00", "The day before, 00:00", "A week before, 09:00", "1 day after, 09:00"),
+            listOf(-540, 0, 360, DAY_MINUTES, 7 * DAY_MINUTES - 540, -DAY_MINUTES - 540).map { clock.reminder(it, true) },
+        )
+    }
+
+    @Test fun `an unusual reminder stays on offer`() {
+        val draft = Draft(id = 1, start = TODAY.atTime(9, 0), reminders = setOf(45)).let { it.copy(original = it) }
+        assertTrue(45 in reminderChoices(draft.copy(reminders = emptySet())))
+        assertFalse(45 in reminderChoices(draft.withAllDay(true)))
+    }
+
+    @Test fun `reminders follow the all-day switch and come back`() {
+        val draft = Draft(id = 1, start = TODAY.atTime(9, 0), reminders = setOf(45)).let { it.copy(original = it) }
+        assertEquals(setOf(-540), draft.withAllDay(true).reminders)
+        assertEquals(setOf(45), draft.withAllDay(true).withAllDay(false).reminders)
+        assertTrue(Draft(start = TODAY.atTime(9, 0)).withAllDay(true).reminders.isEmpty())
+    }
+
+    @Test fun `a notification says when and where`() {
+        val call = event("Call", TODAY, 600, 630).copy(place = "Room 4\nSecond floor")
+        assertEquals("10:00 – 10:30, Room 4", Clock(true).reminded(call, TODAY))
+        assertEquals("Tomorrow, 10:00 – 10:30, Room 4", Clock(true).reminded(call, TODAY.minusDays(1)))
+        assertEquals("Today", Clock(true).reminded(event("Off", TODAY, 0, DAY_MINUTES, true), TODAY))
     }
 
     @Test fun `an excluded occurrence is written in UTC`() {

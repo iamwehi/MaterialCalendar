@@ -6,6 +6,7 @@ import android.content.ContentValues
 import android.database.Cursor
 import android.net.Uri
 import android.provider.CalendarContract.Attendees
+import android.provider.CalendarContract.CalendarAlerts
 import android.provider.CalendarContract.Calendars
 import android.provider.CalendarContract.Events
 import android.provider.CalendarContract.Instances
@@ -90,6 +91,7 @@ class EventStore(private val resolver: ContentResolver) {
             start = start, end = end, rule = rule, repeat = Repeat.of(rule, start.toLocalDate()), canRepeat = !changedCopy,
             canMove = !changedCopy && count(Events.CONTENT_URI, Events.ORIGINAL_ID, id) == 0 && count(Attendees.CONTENT_URI, Attendees.EVENT_ID, id) == 0,
             place = row.getAsString(Events.EVENT_LOCATION).orEmpty(), notes = row.getAsString(Events.DESCRIPTION).orEmpty(),
+            reminders = reminders(id),
         ).let { it.copy(original = it) }
     }
 
@@ -107,20 +109,62 @@ class EventStore(private val resolver: ContentResolver) {
         val id = draft.id
         if (id == null) {
             val uri = insert(values(draft, null).apply { put(Events.CALENDAR_ID, draft.sourceId) })
+            remind(ContentUris.parseId(uri), draft)
             return { resolver.delete(uri, null, null) }
         }
         val before = row(id) ?: error("The event is gone")
         if (draft.instance != null) return saveOne(id, draft.instance, draft, before)
         val after = values(draft, before)
-        if (draft.sourceId != before.getAsLong(Events.CALENDAR_ID)) return move(id, before, after, draft.sourceId!!)
+        if (draft.sourceId != before.getAsLong(Events.CALENDAR_ID)) return move(id, before, after, draft)
         // Only what changed, so that an edit of the title does not touch the times of a series.
         val changed = after.keySet().filter { after[it]?.toString() != before[it]?.toString() }
-        if (changed.isEmpty()) return {}
+        if (changed.isEmpty()) return remind(id, draft)
         // The provider works out the times from all of these together.
         val keys = if (changed.any { it in TIMING }) changed + TIMING else changed
         val uri = ContentUris.withAppendedId(Events.CONTENT_URI, id)
         check(resolver.update(uri, after.only(keys), null, null) == 1) { "The event was not changed" }
-        return { resolver.update(uri, before.only(keys), null, null) }
+        val unremind = remind(id, draft)
+        return { resolver.update(uri, before.only(keys), null, null); unremind() }
+    }
+
+    /** Minutes before the start. Android announces only alerts, so any other kind is kept but not shown. */
+    fun reminders(id: Long): Set<Int> = resolver.query(Reminders.CONTENT_URI, arrayOf(Reminders.MINUTES), SHOWN_REMINDERS, arrayOf("$id"), null)
+        .map { it.getInt(0) }.toSet()
+
+    private fun remind(id: Long, draft: Draft): Undo {
+        if (draft.reminders == draft.original?.reminders.orEmpty()) return {}
+        val before = reminders(id)
+        setReminders(id, before, draft.reminders)
+        return { setReminders(id, draft.reminders, before) }
+    }
+
+    private fun setReminders(id: Long, from: Set<Int>, to: Set<Int>) {
+        for (minutes in from - to) resolver.delete(Reminders.CONTENT_URI, "$SHOWN_REMINDERS AND ${Reminders.MINUTES} = ?", arrayOf("$id", "$minutes"))
+        for (minutes in to - from) insertReminder(id, minutes, Reminders.METHOD_ALERT)
+    }
+
+    private fun insertReminder(id: Long, minutes: Int, method: Int) {
+        resolver.insert(Reminders.CONTENT_URI, ContentValues().apply {
+            put(Reminders.EVENT_ID, id); put(Reminders.MINUTES, minutes); put(Reminders.METHOD, method)
+        }) ?: error("The reminder was not added")
+    }
+
+    /** The occurrences that Android reminds of at [time], a moment that it announced. */
+    fun remindedAt(time: Long): List<Entry> {
+        val alerts = resolver.query(
+            CalendarAlerts.CONTENT_URI, arrayOf(CalendarAlerts.EVENT_ID, CalendarAlerts.BEGIN), "${CalendarAlerts.ALARM_TIME} = ?", arrayOf("$time"), null,
+        ).map { it.getLong(0) to it.getLong(1) }.distinct()
+        if (alerts.isEmpty()) return emptyList()
+        val calendars = calendars()
+        return alerts.mapNotNull { (id, begin) -> between(utcDate(begin), utcDate(begin), calendars).firstOrNull { it.id == id && it.instanceTime == begin } }
+    }
+
+    /** Otherwise Android announces them again after a restart. */
+    fun reminded(time: Long) {
+        val fired = ContentValues().apply { put(CalendarAlerts.STATE, CalendarAlerts.STATE_FIRED) }
+        resolver.update(
+            CalendarAlerts.CONTENT_URI, fired, "${CalendarAlerts.ALARM_TIME} = ? AND ${CalendarAlerts.STATE} = ${CalendarAlerts.STATE_SCHEDULED}", arrayOf("$time"),
+        )
     }
 
     /** Splits one occurrence off its series. What did not change, the provider copies from the series, with the reminders. */
@@ -128,10 +172,11 @@ class EventStore(private val resolver: ContentResolver) {
         val before = values(draft.original!!, series)
         val after = values(draft, series)
         val changed = after.keySet().filter { after[it]?.toString() != before[it]?.toString() }
-        if (changed.isEmpty()) return {}
+        if (changed.isEmpty() && draft.reminders == draft.original.reminders) return {}
         if (!uploaded(id)) {
             val apart = copier(id, series)(ContentValues(after).apply { putNull(Events.RDATE); putNull(Events.EXDATE) }, series.getAsLong(Events.CALENDAR_ID))
             val include = try { exclude(id, instance, series) } catch (e: RuntimeException) { resolver.delete(apart, null, null); throw e }
+            remind(ContentUris.parseId(apart), draft)
             return { include(); resolver.delete(apart, null, null) }
         }
         val texts = setOf(Events.TITLE, Events.EVENT_LOCATION, Events.DESCRIPTION)
@@ -143,6 +188,7 @@ class EventStore(private val resolver: ContentResolver) {
         }
         exception.put(Events.ORIGINAL_INSTANCE_TIME, instance)
         val uri = resolver.insert(ContentUris.withAppendedId(Events.CONTENT_EXCEPTION_URI, id), exception) ?: error("The event was not changed")
+        remind(ContentUris.parseId(uri), draft)
         // Without its changed copy the occurrence is back as it was.
         return { delete(ContentUris.parseId(uri)) }
     }
@@ -174,19 +220,16 @@ class EventStore(private val resolver: ContentResolver) {
             val copy = ContentValues(before).apply { putAll(values); remove(Events.ORIGINAL_ID); put(Events.CALENDAR_ID, into) }
             copy.keySet().filter { copy[it] == null }.forEach(copy::remove)
             val uri = insert(copy)
-            reminders.forEach { (minutes, method) ->
-                resolver.insert(Reminders.CONTENT_URI, ContentValues().apply {
-                    put(Reminders.EVENT_ID, ContentUris.parseId(uri)); put(Reminders.MINUTES, minutes); put(Reminders.METHOD, method)
-                })
-            }
+            reminders.forEach { (minutes, method) -> insertReminder(ContentUris.parseId(uri), minutes, method) }
             uri
         }
     }
 
     /** DAVx⁵ cannot follow a row to another calendar, so the event is written there anew. */
-    private fun move(id: Long, before: ContentValues, after: ContentValues, calendar: Long): Undo {
+    private fun move(id: Long, before: ContentValues, after: ContentValues, draft: Draft): Undo {
         val write = copier(id, before)
-        val moved = write(after, calendar)
+        val moved = write(after, draft.sourceId!!)
+        remind(ContentUris.parseId(moved), draft)
         resolver.delete(ContentUris.withAppendedId(Events.CONTENT_URI, id), null, null)
         return {
             write(before, before.getAsLong(Events.CALENDAR_ID))
@@ -270,6 +313,7 @@ class EventStore(private val resolver: ContentResolver) {
         resolver.query(uri, arrayOf(column), "$column = ?", arrayOf("$id"), null)?.use { it.count } ?: 0
 
     private companion object {
+        const val SHOWN_REMINDERS = "${Reminders.EVENT_ID} = ? AND ${Reminders.METHOD} = ${Reminders.METHOD_ALERT}"
         val TIMING = setOf(Events.DTSTART, Events.DTEND, Events.DURATION, Events.ALL_DAY, Events.EVENT_TIMEZONE, Events.RRULE)
         val ROW = arrayOf(
             Events.CALENDAR_ID, Events.TITLE, Events.EVENT_LOCATION, Events.DESCRIPTION, Events.DTSTART, Events.DTEND, Events.DURATION,
